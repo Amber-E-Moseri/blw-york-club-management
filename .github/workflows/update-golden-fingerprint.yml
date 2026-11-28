@@ -38,7 +38,9 @@ jobs:
           i=0
           for f in "${MIG[@]}"; do
             v=$((10#${f%%_*}))
-            [ "$v" -eq "$i" ] || fail "migration gap or duplicate at $(printf '%03d' "$i") (found $f)"
+            # 074-116 are reserved for the certification lineage; the unified chain continues at 117.
+            expect=$i; if [ "$i" -ge 74 ]; then expect=$((i + 43)); fi
+            [ "$v" -eq "$expect" ] || fail "migration gap or duplicate at $(printf '%03d' "$expect") (found $f)"
             i=$((i + 1))
           done
           [ "${MIG[-1]%%_*}" = "$LAST_MIGRATION" ] || fail "last migration is ${MIG[-1]}, expected $LAST_MIGRATION"
@@ -71,7 +73,7 @@ jobs:
       - name: Start local Supabase stack
         run: |
           set +e
-          npx supabase start > "$RUNNER_TEMP/supabase-start.log" 2>&1
+          npx --no-install supabase start > "$RUNNER_TEMP/supabase-start.log" 2>&1
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
@@ -84,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           C="supabase_db_${DISPOSABLE_ID}"
-          npx supabase db reset --local
+          npx --no-install supabase db reset --local
           row="$(docker exec -i "$C" psql -U postgres -d postgres -X -At -c \
             "select count(*), max(version) from supabase_migrations.schema_migrations")"
           [ "$row" = "${EXPECTED_MIGRATIONS}|${LAST_MIGRATION}" ] \
@@ -142,7 +144,7 @@ jobs:
       - name: Second independent replay — must be byte-identical
         run: |
           set -euo pipefail
-          npx supabase db reset --local
+          npx --no-install supabase db reset --local
           row="$(docker exec -i "$DB_CONTAINER" psql -U postgres -d postgres -X -At -c \
             "select count(*), max(version) from supabase_migrations.schema_migrations")"
           [ "$row" = "${EXPECTED_MIGRATIONS}|${LAST_MIGRATION}" ] \
@@ -167,4 +169,4 @@ jobs:
 
       - name: Stop local stack
         if: always()
-        run: npx supabase stop --no-backup
+        run: npx --no-install supabase stop --no-backup
