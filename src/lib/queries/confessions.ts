@@ -2,26 +2,48 @@ import { supabase } from '../supabase';
 import type { Affirmation as Confession, AffirmationDeclaration as ConfessionDeclaration } from '../../types';
 import { shiftDateKey, toLocalDateKey } from '../dates';
 
+// Declaration summary for a list of confessions. Counts come from confession_declaration_counts() (no identities). The
+// caller's own declarations come from their own rows only (confession_declarations_read_own). Members never read other
+// members' declaration rows (migration 118).
+async function withDeclarationSummary(rows: Record<string, unknown>[], userId: string | undefined): Promise<Confession[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id as string);
+
+  const [countsResult, mineResult] = await Promise.all([
+    supabase.rpc('confession_declaration_counts', { p_confession_ids: ids }),
+    userId
+      ? supabase.from('confession_declarations').select('confession_id').eq('user_id', userId).in('confession_id', ids)
+      : Promise.resolve({ data: [] as { confession_id: string }[], error: null }),
+  ]);
+  if (countsResult.error) throw new Error(countsResult.error.message);
+  if (mineResult.error) throw new Error(mineResult.error.message);
+
+  const countById = new Map(
+    ((countsResult.data ?? []) as { confession_id: string; declaration_count: number | string }[])
+      .map((r) => [r.confession_id, Number(r.declaration_count)] as const),
+  );
+  const mine = new Set(((mineResult.data ?? []) as { confession_id: string }[]).map((r) => r.confession_id));
+
+  return rows.map((row) => ({
+    ...(row as unknown as Confession),
+    declared_by_me: mine.has(row.id as string),
+    declaration_count: countById.get(row.id as string) ?? 0,
+  }));
+}
+
 export async function fetchConfessionsForDate(date: string): Promise<Confession[]> {
   const userId = (await supabase.auth.getUser()).data.user?.id;
 
   const { data, error } = await supabase
     .from('confessions')
-    .select('*, confession_declarations(user_id)')
+    .select('*')
     .eq('scheduled_date', date)
     .eq('is_active', true)
     .order('created_at', { ascending: true });
 
   if (error) throw new Error(error.message);
 
-  return (data ?? []).map((row: Record<string, unknown>) => {
-    const declarations = (row.confession_declarations as { user_id: string }[]) ?? [];
-    return {
-      ...(row as unknown as Confession),
-      declared_by_me: declarations.some((d) => d.user_id === userId),
-      declaration_count: declarations.length,
-    };
-  });
+  return withDeclarationSummary((data ?? []) as Record<string, unknown>[], userId);
 }
 
 export async function fetchUpcomingConfessions(days = 7): Promise<Confession[]> {
@@ -31,7 +53,7 @@ export async function fetchUpcomingConfessions(days = 7): Promise<Confession[]> 
 
   const { data, error } = await supabase
     .from('confessions')
-    .select('*, confession_declarations(user_id)')
+    .select('*')
     .gte('scheduled_date', today)
     .lte('scheduled_date', until)
     .eq('is_active', true)
@@ -39,14 +61,7 @@ export async function fetchUpcomingConfessions(days = 7): Promise<Confession[]> 
 
   if (error) throw new Error(error.message);
 
-  return (data ?? []).map((row: Record<string, unknown>) => {
-    const declarations = (row.confession_declarations as { user_id: string }[]) ?? [];
-    return {
-      ...(row as unknown as Confession),
-      declared_by_me: declarations.some((d) => d.user_id === userId),
-      declaration_count: declarations.length,
-    };
-  });
+  return withDeclarationSummary((data ?? []) as Record<string, unknown>[], userId);
 }
 
 export async function createConfession(input: {

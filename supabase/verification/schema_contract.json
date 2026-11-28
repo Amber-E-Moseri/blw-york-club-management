@@ -296,6 +296,12 @@
       "security": "invoker",
       "execute": []
     },
+    "admin_link_profile_to_person(uuid,uuid)": {
+      "security": "definer",
+      "execute": [
+        "authenticated"
+      ]
+    },
     "announcement_dispatch_authorised(uuid,uuid)": {
       "security": "definer",
       "execute": []
@@ -344,6 +350,12 @@
       "security": "definer",
       "execute": [
         "service_role"
+      ]
+    },
+    "confession_declaration_counts(uuid[])": {
+      "security": "definer",
+      "execute": [
+        "authenticated"
       ]
     },
     "contact_follow_ups_guard_assignee()": {

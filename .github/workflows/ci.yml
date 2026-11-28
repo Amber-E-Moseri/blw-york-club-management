@@ -24,6 +24,7 @@ jobs:
       - run: npm run test:scripts
       - run: npm run test:db:website
       - run: npm run test:db:contract
+      - run: npm run test:db:reconciliation
 
   edge-functions:
     # The four website Edge Functions: typecheck and runtime tests. The tests run each function as a child process

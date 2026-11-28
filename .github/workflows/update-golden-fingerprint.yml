@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 env:
-  EXPECTED_MIGRATIONS: "74"
-  LAST_MIGRATION: "073"
+  EXPECTED_MIGRATIONS: "78"
+  LAST_MIGRATION: "120"
 
 jobs:
   update-golden:

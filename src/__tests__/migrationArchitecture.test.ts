@@ -45,8 +45,15 @@ describe('Supabase migration architecture', () => {
   });
 
   test('migration versions are contiguous, so a fresh replay never skips a step', () => {
+    // 074-116 are reserved: those versions are recorded by the certification lineage (Preview). The unified chain
+    // continues at 117, the first version above the highest verified applicable version across both lineages.
+    const RESERVED_FROM = 74;
+    const RESERVED_TO = 116;
     const numbers = migrationFiles().map((file) => Number(file.match(/^\d+/)?.[0]));
-    numbers.forEach((n, i) => expect(n).toBe(i));
+    numbers.forEach((n, i) => {
+      const expected = i < RESERVED_FROM ? i : i + (RESERVED_TO - RESERVED_FROM + 1);
+      expect(n).toBe(expected);
+    });
   });
 
   test('protected shared migrations are immutable (content hash, line endings normalised)', () => {
