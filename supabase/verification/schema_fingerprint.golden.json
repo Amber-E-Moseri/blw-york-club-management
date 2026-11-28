@@ -2517,8 +2517,8 @@
             ],
             "policies": [
                 "confession_declarations_delete_own | DELETE | {public} | using=((auth.uid() = user_id) AND is_active_member()) | check=",
-                "confession_declarations_read | SELECT | {public} | using=is_active_member() | check=",
                 "confession_declarations_read_own | SELECT | {public} | using=(auth.uid() = user_id) | check=",
+                "confession_declarations_read_staff | SELECT | {public} | using=is_admin_or_coordinator() | check=",
                 "confession_declarations_update_own | UPDATE | {public} | using=((auth.uid() = user_id) AND is_active_member()) | check=((auth.uid() = user_id) AND is_active_member())",
                 "confession_declarations_write_own | INSERT | {public} | using= | check=((auth.uid() = user_id) AND is_active_member())"
             ],
@@ -2881,7 +2881,7 @@
             },
             "security": "definer",
             "volatility": "v",
-            "definition_md5": "1bdfcab1277bd408aaad4125d05d9eb7"
+            "definition_md5": "cec3fe040f325a8de1280830e8754386"
         },
         "_web_require(text)": {
             "owner": "postgres",
@@ -3687,7 +3687,7 @@
             },
             "security": "invoker",
             "volatility": "v",
-            "definition_md5": "61ac7a9d1794c3f2afb8500461f0608e"
+            "definition_md5": "4220e3bcf4247e52b3c9228753c3859f"
         },
         "web_retire_website_role(uuid,text)": {
             "owner": "postgres",
@@ -3806,6 +3806,19 @@
             "volatility": "v",
             "definition_md5": "aab2d29659b7da7dd08eb51d6df67961"
         },
+        "confession_declaration_counts(uuid[])": {
+            "owner": "postgres",
+            "config": "search_path=public, pg_temp",
+            "execute": {
+                "anon": false,
+                "public": false,
+                "service_role": false,
+                "authenticated": true
+            },
+            "security": "definer",
+            "volatility": "s",
+            "definition_md5": "36e860354c6ae91e0bb7ab19ce3c9aea"
+        },
         "get_cell_member_read_dates(text,uuid)": {
             "owner": "postgres",
             "config": "search_path=public, pg_temp",
@@ -3857,6 +3870,19 @@
             "security": "definer",
             "volatility": "v",
             "definition_md5": "0d00a03fdda59f0f58a1bb6ec8f4b34a"
+        },
+        "admin_link_profile_to_person(uuid,uuid)": {
+            "owner": "postgres",
+            "config": "search_path=public, pg_temp",
+            "execute": {
+                "anon": false,
+                "public": false,
+                "service_role": false,
+                "authenticated": true
+            },
+            "security": "definer",
+            "volatility": "v",
+            "definition_md5": "7ef872f37810a4a5811ae18c397ce58c"
         },
         "web_assign_website_role(uuid,uuid,text)": {
             "owner": "postgres",
@@ -3935,6 +3961,19 @@
             "security": "definer",
             "volatility": "v",
             "definition_md5": "b7365d7c7825aa2c6a597f276942ef64"
+        },
+        "transition_profile_status(uuid,text,text)": {
+            "owner": "postgres",
+            "config": "search_path=public, pg_temp",
+            "execute": {
+                "anon": false,
+                "public": false,
+                "service_role": false,
+                "authenticated": true
+            },
+            "security": "definer",
+            "volatility": "v",
+            "definition_md5": "8e43394d7d1c45d05906e6195469d1f7"
         },
         "web_rollback_content(text,text,uuid,text)": {
             "owner": "postgres",
