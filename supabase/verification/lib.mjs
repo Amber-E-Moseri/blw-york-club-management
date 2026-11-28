@@ -6,6 +6,7 @@
 //   * every account created is deleted again at the end, even if a check throws.
 import { randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 
@@ -60,8 +61,13 @@ export function harness(name) {
     if (status !== 'pending') patch.status = status;
     if (cellId) patch.cell_id = cellId;
     if (Object.keys(patch).length) {
-      const { error: upErr } = await admin.from('profiles').update(patch).eq('id', data.user.id);
-      if (upErr) throw new Error(`elevate ${label}: ${upErr.message}`);
+      // Fixture state goes through the local owner connection: the service role is refused on protected profile fields
+      // (migration 120), and the approved status workflow is not a fixture path.
+      await setProfileAsOwner(data.user.id, {
+        role: role !== 'member' ? role : undefined,
+        status: status !== 'pending' ? status : undefined,
+        cellId: patch.cell_id,
+      }).catch((e) => { throw new Error(`elevate ${label}: ${e.message}`); });
     }
     const client = createClient(url, anonKey, options);
     const { data: session, error: signErr } = await client.auth.signInWithPassword({ email, password });

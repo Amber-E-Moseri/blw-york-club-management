@@ -7,6 +7,19 @@
 // CERT_SUPABASE_SERVICE_ROLE_KEY. This is a behavioural test; it is NOT a source-text assertion.
 import { randomUUID } from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { execFileSync } from 'child_process';
+
+// Fixture state only: role and status of a test account, through the local owner connection. The service role is refused
+// on protected profile fields (migration 120), and the approved status workflow is not a fixture path.
+function setProfileAsOwner(id: string, role: string, status: string): void {
+  const dsn = process.env.LOCAL_OWNER_DATABASE_URL;
+  if (!dsn) throw new Error('LOCAL_OWNER_DATABASE_URL is required for fixture setup');
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !/^(member|cell_leader|coordinator|admin)$/.test(role) || !/^(pending|active|inactive|rejected)$/.test(status)) {
+    throw new Error('fixture values rejected');
+  }
+  execFileSync('psql', [dsn, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c',
+    `update public.profiles set role='${role}', status='${status}' where id='${id}'`], { stdio: 'pipe' });
+}
 
 // Jest's node environment does not expose the Node 18+ web globals that supabase-js needs (fetch, Headers and,
 // for realtime, WebSocket). Fill in only what is missing, using the same implementations (undici) that Node ships
@@ -53,7 +66,7 @@ maybe('createContactPerson (real code, real database)', () => {
     const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
     if (error || !data.user) throw new Error(error?.message);
     userIds.push(data.user.id);
-    await admin.from('profiles').update({ role, status: 'active' }).eq('id', data.user.id);
+    setProfileAsOwner(data.user.id, role, 'active');
     const client = createClient(url, anonKey, opts);
     const { error: signErr } = await client.auth.signInWithPassword({ email, password });
     if (signErr) throw new Error(signErr.message);

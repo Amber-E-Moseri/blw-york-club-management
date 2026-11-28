@@ -34,6 +34,9 @@ eval "$(npx supabase status -o env | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY|API_UR
 export SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
 export SUPABASE_FUNCTIONS_URL="$API_URL/functions/v1"
 DB="$(docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -1)"
+# Owner connection for fixture setup only (role, status, cell of test accounts). The application and the authorization
+# checks never use it. Port 58322 is the local database port in supabase/config.toml.
+export LOCAL_OWNER_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:58322/postgres"
 if [[ -z "$DB" ]]; then echo "No supabase_db_* container found" >&2; exit 1; fi
 
 step "1. Replay every migration from empty"

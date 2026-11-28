@@ -11,7 +11,9 @@
 -- Unified behaviour:
 --   * postgres and supabase_admin (the database owners, under which the approved security-definer RPCs run) are exempt.
 --   * service_role is refused explicitly. It is not a staff identity and has no approved direct write path to profiles.
---   * Staff keep the existing staff path (unchanged), and every other rule of migration 028 is unchanged.
+--   * Account status is changed only by the approved workflow operations (see above). Direct status updates by staff are
+--     refused; deactivation and reactivation use transition_profile_status (migration 121).
+--   * Every other rule of migration 028 is unchanged.
 --   * Approved status transitions remain the security-definer RPCs approve_pending_member() and reject_pending_member().
 
 do $outer$
@@ -50,10 +52,11 @@ begin
     end if;
   end if;
 
+  -- Account status changes go only through approved workflow operations. Those run as the database owner (security
+  -- definer): approve_pending_member, reject_pending_member and transition_profile_status (migration 121). Direct updates
+  -- are refused for every other caller, staff included.
   if new.status is distinct from old.status then
-    if not staff then
-      raise exception 'Not authorised to change account status.' using errcode = '42501';
-    end if;
+    raise exception 'Account status changes go through the approved workflow.' using errcode = '42501';
   end if;
 
   if not staff then

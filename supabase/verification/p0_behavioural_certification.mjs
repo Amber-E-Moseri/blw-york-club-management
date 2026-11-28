@@ -9,6 +9,7 @@
 // constraints decide the outcome.
 import { createHmac, randomUUID } from 'node:crypto';
 import { harness } from './lib.mjs';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const h = harness('p0-behavioural');
 const { admin, expect } = h;
@@ -133,7 +134,7 @@ try {
   };
   const cellA = await mkCell('Cert A', leader1.id);
   const cellB = await mkCell('Cert B', leader2.id);
-  await admin.from('profiles').update({ cell_id: cellA }).eq('id', member.id);
+  await setProfileAsOwner(member.id, { cellId: cellA });
   const today = new Date().toISOString().split('T')[0];
   const mkMeeting = async (cellId, createdBy) => {
     const { data, error } = await admin.from('meetings').insert({
@@ -337,11 +338,16 @@ try {
   const adminRole = await adminUser.client.from('profiles').update({ role: 'coordinator' }).eq('id', member2.id).select();
   const roleNow = (await admin.from('profiles').select('role').eq('id', member2.id).single()).data?.role;
   expect('C24 a non-coordinator admin cannot promote anyone to coordinator', roleNow !== 'coordinator', `role=${roleNow} err=${adminRole.error?.message ?? ''}`);
+  // Account status is changed only through the approved workflow (migrations 120-121). A direct staff update must leave the
+  // stored value unchanged; deactivation then goes through transition_profile_status.
   const sStatus = await coordinator.client.from('profiles').update({ status: 'inactive' }).eq('id', member2.id).select();
-  expect('C25 coordinator can deactivate an account (status change allowed for staff)', !sStatus.error && sStatus.data?.[0]?.status === 'inactive', sStatus.error?.message);
+  const storedAfterDirect = (await admin.from('profiles').select('status').eq('id', member2.id).single()).data?.status;
+  expect('C25 a coordinator cannot change account status directly (stored value unchanged)', storedAfterDirect === 'active', `stored=${storedAfterDirect} err=${sStatus.error?.message ?? ''}`);
+  const deact = await coordinator.client.rpc('transition_profile_status', { p_profile_id: member2.id, p_status: 'inactive', p_reason: 'Certification deactivation' });
+  expect('C25b a coordinator deactivates an account through the approved workflow', !deact.error, deact.error?.message);
   const nowIn = await member2.client.from('meeting_attendances').select('id').eq('meeting_id', meetA);
   expect('C26 a freshly deactivated account immediately loses attendance access', (nowIn.data ?? []).length === 0, `rows=${nowIn.data?.length}`);
-  await admin.from('profiles').update({ status: 'active' }).eq('id', member2.id);
+  await coordinator.client.rpc('transition_profile_status', { p_profile_id: member2.id, p_status: 'active', p_reason: 'Certification reactivation' });
 
   // ==== D. Email composer ==============================================================================================
   const tplBody = { name: `Cert template ${rnd()}`, subject: 'Hello {{member.full_name}}', body_markdown: 'Dear {{member.full_name}}' };

@@ -79,7 +79,7 @@ info('120 service_role can change account status directly', preStatus.ok, preSta
 await owner(`update public.profiles set status='pending' where id=$1`, [U.pending]);
 
 // ---- apply 117-120 ------------------------------------------------------------------------------------------------------
-for (const f of ['117_bsc_updated_at_repair.sql', '118_confession_declaration_privacy.sql', '119_signup_no_auto_link.sql', '120_membership_status_authority.sql']) {
+for (const f of ['117_bsc_updated_at_repair.sql', '118_confession_declaration_privacy.sql', '119_signup_no_auto_link.sql', '120_membership_status_authority.sql', '121_profile_status_transition.sql']) {
   await db.exec(fs.readFileSync(path.join(migDir, f), 'utf8').split('\n').filter((l) => !/^\s*create extension/i.test(l)).join('\n'));
 }
 console.log('  applied 117-120 without error');
@@ -159,13 +159,39 @@ await owner(`update public.profiles set status='pending' where id=$1`, [U.pendin
 const reject = await as(U.admin, `select public.reject_pending_member($1::uuid)`, [U.pending]);
 const rejectedStatus = (await owner(`select status from public.profiles where id=$1`, [U.pending])).rows[0].status;
 check('120 positive (RPC): an administrator rejects a pending member through the approved workflow', reject.ok && rejectedStatus === 'rejected', reject.error ?? rejectedStatus);
-const coordDirect = await as(U.coordinator, `update public.profiles set status='pending' where id=$1 returning id`, [U.pending]);
-// The unified chain lets staff change status directly (the staff path). The certification lineage (089) makes status
-// workflow-only, enforced by grant, which is stronger. Asserted only on the unified baseline.
-if (!process.env.CORR_BASELINE_DIR) {
-  check('120 positive: staff may still change status through the staff path (unified behaviour)', coordDirect.ok, coordDirect.error);
+// Staff may not change status directly, on either lineage (owner decision: approved workflow only). The stored value
+// must be unchanged afterwards, because a refused UPDATE can still look successful to the caller under RLS.
+const coordDirect = await as(U.coordinator, `update public.profiles set status='pending' where id=$1`, [U.pending]);
+const pendingAfterDirect = (await owner(`select status from public.profiles where id=$1`, [U.pending])).rows[0].status;
+check('120 negative: a coordinator cannot change account status directly (stored value unchanged)', pendingAfterDirect === 'rejected' && !(coordDirect.ok && pendingAfterDirect === 'pending'), coordDirect.error ?? pendingAfterDirect);
+
+// Deactivation and reactivation through the approved transition (migration 121). Unified baseline only: the
+// certification lineage has its own status workflow.
+if (unified) {
+  const S = U.memberB;
+  const tr = (u, id, status, reason = 'Corrective suite reason') => as(u, `select public.transition_profile_status($1::uuid, $2::text, $3::text)`, [id, status, reason]);
+  const st = async (id) => (await owner(`select status from public.profiles where id=$1`, [id])).rows[0].status;
+  await owner(`update public.profiles set status='active' where id=$1`, [S]);
+  const memberTr = await tr(U.memberA, S, 'inactive');
+  check('121 negative: an ordinary member cannot deactivate another account', !memberTr.ok && (await st(S)) === 'active', memberTr.error ?? 'changed');
+  const selfTr = await tr(U.coordinator, U.coordinator, 'inactive');
+  check('121 negative: a staff member cannot change their own status', !selfTr.ok && (await st(U.coordinator)) === 'active', selfTr.error ?? 'changed');
+  const shortTr = await tr(U.coordinator, S, 'inactive', 'x');
+  check('121 negative: a status change without a reason is refused', !shortTr.ok && (await st(S)) === 'active', shortTr.error ?? 'changed');
+  const badTr = await tr(U.coordinator, S, 'rejected');
+  check('121 negative: a transition outside active/inactive is refused (rejection stays with its workflow)', !badTr.ok && (await st(S)) === 'active', badTr.error ?? 'changed');
+  const svcTr = await attempt(db, 'service_role', null, `select public.transition_profile_status($1::uuid, 'inactive', 'Service role attempt')`, [S]);
+  check('121 negative (direct API/RPC): the service role cannot call the transition', !svcTr.ok && (await st(S)) === 'active', svcTr.error ?? 'changed');
+  const anonTr = await attempt(db, 'anon', null, `select public.transition_profile_status($1::uuid, 'inactive', 'Anonymous attempt')`, [S]);
+  check('121 negative: an anonymous caller cannot call the transition', !anonTr.ok && (await st(S)) === 'active', anonTr.error ?? 'changed');
+  const deact = await tr(U.coordinator, S, 'inactive');
+  check('121 positive: a coordinator deactivates an active account with a reason', deact.ok && (await st(S)) === 'inactive', deact.error ?? (await st(S)));
+  const react = await tr(U.admin, S, 'active');
+  check('121 positive: an administrator reactivates the account with a reason', react.ok && (await st(S)) === 'active', react.error ?? (await st(S)));
+  const deactRow = (await owner(`select count(*)::int n from public.staff_profile_edit_audit where target_user_id=$1 and 'status' = any(changed_fields)`, [S])).rows[0].n;
+  check('121: the status change is recorded in the staff audit', deactRow >= 1, deactRow);
 } else {
-  info('120 staff direct status change allowed on this baseline (certification lineage: workflow-only)', coordDirect.ok, coordDirect.error);
+  console.log('SKIP  [corr117-120] 121 transition workflow :: the certification lineage has its own status workflow on this baseline');
 }
 
 const failed = results.filter((x) => !x).length;
