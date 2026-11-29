@@ -27,6 +27,15 @@ psql_harness() {
   fi
 }
 
+step "Preflight: owner connection tooling"
+# The owner connection for fixture setup (LOCAL_OWNER_DATABASE_URL) is used through the psql client on this runner.
+# Verify it rather than assume it: install the client if it is missing, then fail fast if it still is not there.
+if ! command -v psql >/dev/null 2>&1; then
+  sudo apt-get install -y postgresql-client >/dev/null 2>&1 || true
+fi
+command -v psql >/dev/null 2>&1 || { echo "psql is required for fixture setup and was not found" >&2; exit 1; }
+psql --version
+
 step "Start local stack"
 npx supabase start
 
