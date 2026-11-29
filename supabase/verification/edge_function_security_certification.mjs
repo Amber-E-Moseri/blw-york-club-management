@@ -4,6 +4,7 @@
 // local function runtime was started with (CERT_CRON_SECRET, CERT_UNSUBSCRIBE_SECRET), passed via environment only.
 import { createHmac } from 'node:crypto';
 import { harness } from './lib.mjs';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const functionsUrl = process.env.SUPABASE_FUNCTIONS_URL;
 if (!functionsUrl) throw new Error('SUPABASE_FUNCTIONS_URL is required');
@@ -41,7 +42,9 @@ try {
   const adminUser = await h.createUser('admin', { role: 'admin' });
   const custom = await h.createUser('custom');
   const rejected = await h.createUser('rejected', { role: 'coordinator' });
-  await admin.from('profiles').update({ status: 'rejected' }).eq('id', rejected.id);
+  // Fixture state through the owner connection: the service role may not change account status (migration 120), and a
+  // failed setup must stop the run rather than leave an active coordinator behind.
+  await setProfileAsOwner(rejected.id, { status: 'rejected' }).catch((e) => { throw new Error(`fixture rejected status: ${e.message}`); });
   await grantNotificationPermission(custom.id);
 
   // Use a transactional template type so preference enforcement is bypassed and the
