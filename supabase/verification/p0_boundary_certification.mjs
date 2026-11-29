@@ -6,6 +6,7 @@
 // Local stack only (lib.mjs refuses anything else). No real email is sent: allowed sends stop at the
 // EMAIL_PROVIDER_NOT_CONFIGURED boundary (HTTP 500), which is how "reached the provider" is detected.
 import { harness } from './lib.mjs';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const h = harness('p0-boundary');
 const { admin, expect } = h;
@@ -43,7 +44,7 @@ try {
   const cellA = await mkCell(leaderA.id);
   const cellB = await mkCell(leaderB.id);
  
-  await admin.from('profiles').update({ cell_id: cellA }).eq('id', member.id);
+  await setProfileAsOwner(member.id, { cellId: cellA });
   const memberB = await h.createUser('memberB', { role: 'member', status: 'active', cellId: cellB });
   const today = new Date().toISOString().split('T')[0];
   const mkMeeting = async (cellId, createdBy, visibility) => {
@@ -176,8 +177,8 @@ try {
   const fixtureMember = await h.createUser('fixture', { role: 'member', status: 'active' });
   const { error: authEmailErr } = await admin.auth.admin.updateUserById(fixtureMember.id, { email: fixtureEmail, email_confirm: true });
   if (authEmailErr) throw new Error(`fixture auth email: ${authEmailErr.message}`);
-  const { error: profileEmailErr } = await admin.from('profiles').update({ email: fixtureEmail }).eq('id', fixtureMember.id);
-  if (profileEmailErr) throw new Error(`fixture profile email: ${profileEmailErr.message}`);
+  // Fixture state through the owner connection: the service role may not write protected profile fields (migration 120).
+  await setProfileAsOwner(fixtureMember.id, { email: fixtureEmail }).catch((e) => { throw new Error(`fixture profile email: ${e.message}`); });
   await admin.from('email_preferences').upsert({ user_id: fixtureMember.id, opt_out_all: false, admin_announcements: true }, { onConflict: 'user_id' });
   const okId = await insLog(fixtureMember.id, fixtureEmail);
   const resendOk = await send(coordinator, { action: 'resend', messageId: okId });

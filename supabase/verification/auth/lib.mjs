@@ -25,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Sets role, status and/or cell on one fixture profile through a local owner connection. Values are allow-listed or
  * UUID-validated before they reach the SQL text, so nothing caller-supplied is interpolated unchecked.
  */
-export function setProfileAsOwner(profileId, { role, status, cellId, bscId } = {}) {
+export function setProfileAsOwner(profileId, { role, status, cellId, bscId, email } = {}) {
   const hosted = process.env.CERT_HOSTED === '1';
   const dsn = hosted ? process.env.CERT_OWNER_DATABASE_URL : process.env.LOCAL_OWNER_DATABASE_URL;
   if (!dsn) return Promise.reject(new Error('setProfileAsOwner: an owner connection is required for fixture state'));
@@ -55,6 +55,10 @@ export function setProfileAsOwner(profileId, { role, status, cellId, bscId } = {
   if (bscId !== undefined) {
     if (bscId !== null && !UUID.test(bscId)) return Promise.reject(new Error('setProfileAsOwner: BSC id is not a UUID'));
     sets.push(`bsc_id = ${bscId === null ? 'null' : `'${bscId}'`}`);
+  }
+  if (email !== undefined) {
+    if (typeof email !== 'string' || !/^[^'\s@]+@[^'\s@]+\.[^'\s@]+$/.test(email)) return Promise.reject(new Error('setProfileAsOwner: email is not a fixture address'));
+    sets.push(`email = '${email}'`);
   }
   if (sets.length === 0) return Promise.resolve();
   // A cell change needs a reason (the audit trigger refuses an unreasoned change, migration 093). The reason is set for
