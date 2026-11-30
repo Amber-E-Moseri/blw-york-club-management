@@ -25,7 +25,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * Sets role, status and/or cell on one fixture profile through a local owner connection. Values are allow-listed or
  * UUID-validated before they reach the SQL text, so nothing caller-supplied is interpolated unchecked.
  */
-export function setProfileAsOwner(profileId, { role, status, cellId, bscId } = {}) {
+export function setProfileAsOwner(profileId, { role, status, cellId, bscId, email } = {}) {
   const hosted = process.env.CERT_HOSTED === '1';
   const dsn = hosted ? process.env.CERT_OWNER_DATABASE_URL : process.env.LOCAL_OWNER_DATABASE_URL;
   if (!dsn) return Promise.reject(new Error('setProfileAsOwner: an owner connection is required for fixture state'));
@@ -56,6 +56,10 @@ export function setProfileAsOwner(profileId, { role, status, cellId, bscId } = {
     if (bscId !== null && !UUID.test(bscId)) return Promise.reject(new Error('setProfileAsOwner: BSC id is not a UUID'));
     sets.push(`bsc_id = ${bscId === null ? 'null' : `'${bscId}'`}`);
   }
+  if (email !== undefined) {
+    if (typeof email !== 'string' || !/^[^'\s@]+@[^'\s@]+\.[^'\s@]+$/.test(email)) return Promise.reject(new Error('setProfileAsOwner: email is not a fixture address'));
+    sets.push(`email = '${email}'`);
+  }
   if (sets.length === 0) return Promise.resolve();
   // A cell change needs a reason (the audit trigger refuses an unreasoned change, migration 093). The reason is set for
   // this one statement's transaction only, and is consumed by its audit row. Owner fixtures record why they moved a cell.
@@ -73,10 +77,14 @@ export function randomPassword() {
   return `${randomBytes(18).toString('base64url')}aA1!`;
 }
 
-// Project references that no certification run may ever target. The production reference is denied by name here,
-// so a mistyped secret or variable cannot point a hosted run at it. The Preview certification project is approved.
+// Project references that no certification run may target. Both BLW York refs are denied by name, so a mistyped secret
+// or variable cannot point a hosted run at either one. Neither ref is approved for automated mutation until its
+// authorized use is verified; the Preview ref is therefore denied here as well.
+//   rjtstjmtddqhesexltbj  Production (Vercel Production environment and live bundle).
+//   yziuhtxtznginhdpqurb  Preview (Vercel Preview environment).
 export const DENIED_PROJECT_REFS = [
-  'rjtstjmtddqhesexltbj', // protected production project
+  'rjtstjmtddqhesexltbj',
+  'yziuhtxtznginhdpqurb',
 ];
 
 /** The certification project reference for hosted runs. Must be set explicitly; there is no default. */

@@ -6,6 +6,7 @@
 //   * every account created is deleted again at the end, even if a check throws.
 import { randomBytes } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 
@@ -19,6 +20,12 @@ export function harness(name) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !anonKey || !serviceRoleKey) {
     throw new Error('SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are required');
+  }
+  // Protected production projects are refused by name and cannot be overridden. This harness creates and deletes
+  // accounts, so a non-local run must never reach production, whatever ALLOW_NON_LOCAL_CERTIFICATION says.
+  const PROTECTED_PROJECT_REFS = ['rjtstjmtddqhesexltbj', 'yziuhtxtznginhdpqurb'];
+  if (PROTECTED_PROJECT_REFS.some((ref) => url.toLowerCase().includes(ref))) {
+    throw new Error(`${name}: refusing to run against a protected production project`);
   }
   if (!/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url) && process.env.ALLOW_NON_LOCAL_CERTIFICATION !== '1') {
     throw new Error(`${name}: refusing to run against a non-local Supabase URL`);
@@ -54,8 +61,13 @@ export function harness(name) {
     if (status !== 'pending') patch.status = status;
     if (cellId) patch.cell_id = cellId;
     if (Object.keys(patch).length) {
-      const { error: upErr } = await admin.from('profiles').update(patch).eq('id', data.user.id);
-      if (upErr) throw new Error(`elevate ${label}: ${upErr.message}`);
+      // Fixture state goes through the local owner connection: the service role is refused on protected profile fields
+      // (migration 120), and the approved status workflow is not a fixture path.
+      await setProfileAsOwner(data.user.id, {
+        role: role !== 'member' ? role : undefined,
+        status: status !== 'pending' ? status : undefined,
+        cellId: patch.cell_id,
+      }).catch((e) => { throw new Error(`elevate ${label}: ${e.message}`); });
     }
     const client = createClient(url, anonKey, options);
     const { data: session, error: signErr } = await client.auth.signInWithPassword({ email, password });

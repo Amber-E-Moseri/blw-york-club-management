@@ -27,6 +27,15 @@ psql_harness() {
   fi
 }
 
+step "Preflight: owner connection tooling"
+# The owner connection for fixture setup (LOCAL_OWNER_DATABASE_URL) is used through the psql client on this runner.
+# Verify it rather than assume it: install the client if it is missing, then fail fast if it still is not there.
+if ! command -v psql >/dev/null 2>&1; then
+  sudo apt-get install -y postgresql-client >/dev/null 2>&1 || true
+fi
+command -v psql >/dev/null 2>&1 || { echo "psql is required for fixture setup and was not found" >&2; exit 1; }
+psql --version
+
 step "Start local stack"
 npx supabase start
 
@@ -34,6 +43,9 @@ eval "$(npx supabase status -o env | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY|API_UR
 export SUPABASE_URL="$API_URL" SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
 export SUPABASE_FUNCTIONS_URL="$API_URL/functions/v1"
 DB="$(docker ps --format '{{.Names}}' | grep '^supabase_db_' | head -1)"
+# Owner connection for fixture setup only (role, status, cell of test accounts). The application and the authorization
+# checks never use it. Port 58322 is the local database port in supabase/config.toml.
+export LOCAL_OWNER_DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:58322/postgres"
 if [[ -z "$DB" ]]; then echo "No supabase_db_* container found" >&2; exit 1; fi
 
 step "1. Replay every migration from empty"
@@ -48,6 +60,14 @@ psql_harness release_rls_people_certification "$DB"
 psql_harness guard_approval_bootstrap_certification "$DB"
 psql_harness cert_031_032_active_guard "$DB"
 psql_harness meeting_attendance_access_certification "$DB"
+
+step "3a. Shipped-code integration tests (real local GoTrue and PostgREST)"
+CI=true \
+CERT_SUPABASE_URL="$SUPABASE_URL" \
+CERT_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY" \
+CERT_SUPABASE_SERVICE_ROLE_KEY="$SUPABASE_SERVICE_ROLE_KEY" \
+npx react-scripts test src/__tests__/quickAddRealCode.integration.test.ts \
+  --watchAll=false --runInBand --coverage=false
 
 step "4. Second independent replay must match the first byte for byte"
 npx supabase db reset --local

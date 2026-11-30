@@ -19,12 +19,24 @@ describe('Supabase migration architecture', () => {
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
 
+  // Comments are ignored. A trigger that BLOCKS truncation ("before truncate on <table>", used on the website audit and
+  // version tables) is not a truncation, so only that trigger-event form is exempt. Real drops and truncations still fail.
+  const executableSql = (sql: string) => sql
+    .replace(/--[^\n]*/g, '')
+    .replace(/\bbefore\s+truncate\s+on\b/gi, 'before on');
+
   test('canonical migrations do not destructively drop tables or schemas', () => {
     const destructive = migrationFiles()
-      .map((file) => [file, fs.readFileSync(path.join(migrationsDir, file), 'utf8')] as const)
+      .map((file) => [file, executableSql(fs.readFileSync(path.join(migrationsDir, file), 'utf8'))] as const)
       .filter(([, sql]) => /\b(drop\s+table|drop\s+schema|truncate)\b/i.test(sql));
 
     expect(destructive).toEqual([]);
+  });
+
+  test('the destructive-statement rule still flags a real truncation or drop', () => {
+    expect(/\b(drop\s+table|drop\s+schema|truncate)\b/i.test(executableSql('truncate public.web_audit_log;'))).toBe(true);
+    expect(/\b(drop\s+table|drop\s+schema|truncate)\b/i.test(executableSql('drop table public.x;'))).toBe(true);
+    expect(/\b(drop\s+table|drop\s+schema|truncate)\b/i.test(executableSql('create trigger t before truncate on public.x for each statement execute function f();'))).toBe(false);
   });
 
   test('verification scripts are kept outside executable migration history', () => {
@@ -33,8 +45,15 @@ describe('Supabase migration architecture', () => {
   });
 
   test('migration versions are contiguous, so a fresh replay never skips a step', () => {
+    // 074-116 are reserved: those versions are recorded by the certification lineage (Preview). The unified chain
+    // continues at 117, the first version above the highest verified applicable version across both lineages.
+    const RESERVED_FROM = 74;
+    const RESERVED_TO = 116;
     const numbers = migrationFiles().map((file) => Number(file.match(/^\d+/)?.[0]));
-    numbers.forEach((n, i) => expect(n).toBe(i));
+    numbers.forEach((n, i) => {
+      const expected = i < RESERVED_FROM ? i : i + (RESERVED_TO - RESERVED_FROM + 1);
+      expect(n).toBe(expected);
+    });
   });
 
   test('protected shared migrations are immutable (content hash, line endings normalised)', () => {

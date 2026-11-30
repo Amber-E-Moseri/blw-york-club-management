@@ -7,6 +7,19 @@
 // CERT_SUPABASE_SERVICE_ROLE_KEY. This is a behavioural test; it is NOT a source-text assertion.
 import { randomUUID } from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { execFileSync } from 'child_process';
+
+// Fixture state only: role and status of a test account, through the local owner connection. The service role is refused
+// on protected profile fields (migration 120), and the approved status workflow is not a fixture path.
+function setProfileAsOwner(id: string, role: string, status: string): void {
+  const dsn = process.env.LOCAL_OWNER_DATABASE_URL;
+  if (!dsn) throw new Error('LOCAL_OWNER_DATABASE_URL is required for fixture setup');
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !/^(member|cell_leader|coordinator|admin)$/.test(role) || !/^(pending|active|inactive|rejected)$/.test(status)) {
+    throw new Error('fixture values rejected');
+  }
+  execFileSync('psql', [dsn, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-c',
+    `update public.profiles set role='${role}', status='${status}' where id='${id}'`], { stdio: 'pipe' });
+}
 
 // Jest's node environment does not expose the Node 18+ web globals that supabase-js needs (fetch, Headers and,
 // for realtime, WebSocket). Fill in only what is missing, using the same implementations (undici) that Node ships
@@ -45,6 +58,7 @@ maybe('createContactPerson (real code, real database)', () => {
   const userIds: string[] = [];
   const personIds = new Set<string>();
   let createContactPerson: typeof import('../lib/queries/people').createContactPerson;
+  let createContact: typeof import('../lib/queries/contacts').createContact;
 
   async function makeUser(label: string, role: string) {
     const email = `cert.qa.${label}.${rnd()}@example.test`;
@@ -52,7 +66,7 @@ maybe('createContactPerson (real code, real database)', () => {
     const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true });
     if (error || !data.user) throw new Error(error?.message);
     userIds.push(data.user.id);
-    await admin.from('profiles').update({ role, status: 'active' }).eq('id', data.user.id);
+    setProfileAsOwner(data.user.id, role, 'active');
     const client = createClient(url, anonKey, opts);
     const { error: signErr } = await client.auth.signInWithPassword({ email, password });
     if (signErr) throw new Error(signErr.message);
@@ -85,6 +99,7 @@ maybe('createContactPerson (real code, real database)', () => {
     cellId = data!.id;
     use(coordinator);
     ({ createContactPerson } = await import('../lib/queries/people'));
+    ({ createContact } = await import('../lib/queries/contacts'));
   }, 90000);
 
   afterAll(async () => {
@@ -189,12 +204,25 @@ maybe('createContactPerson (real code, real database)', () => {
     await expect(log(leader, { email: `spoof.${rnd()}@example.test`, loggedBy: coordinator.id })).rejects.toThrow();
   });
 
+  // The live Quick Add and Outreach path is createContact (the database links the person, migration 073). This test
+  // exercises that path. createContactPerson, used by the other tests above, has no app callers.
+  const logLive = async (u: { id: string; client: SupabaseClient }, over: { email: string; cellId?: string }) => {
+    use(u);
+    return createContact({
+      contact_name: 'Cert Person',
+      email: over.email,
+      cell_id: over.cellId ?? cellId,
+      logged_by: u.id,
+      idempotency_key: randomUUID(),
+    } as Parameters<typeof createContact>[0]);
+  };
+
   test('a cell leader can log in their own cell only', async () => {
-    const ok = await log(leader, { email: `lead.${rnd()}@example.test` });
-    expect(ok.contact.id).toBeTruthy();
+    const ok = await logLive(leader, { email: `lead.${rnd()}@example.test` });
+    expect(ok.id).toBeTruthy();
     const { data: other } = await admin.from('cells').insert({ name: `Cert QA other ${rnd()}` }).select('id').single();
     try {
-      await expect(log(leader, { email: `lead2.${rnd()}@example.test`, cellId: other!.id })).rejects.toThrow();
+      await expect(logLive(leader, { email: `lead2.${rnd()}@example.test`, cellId: other!.id })).rejects.toThrow();
     } finally {
       await admin.from('cells').delete().eq('id', other!.id);
     }

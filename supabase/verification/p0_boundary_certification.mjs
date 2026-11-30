@@ -6,6 +6,7 @@
 // Local stack only (lib.mjs refuses anything else). No real email is sent: allowed sends stop at the
 // EMAIL_PROVIDER_NOT_CONFIGURED boundary (HTTP 500), which is how "reached the provider" is detected.
 import { harness } from './lib.mjs';
+import { setProfileAsOwner } from './auth/lib.mjs';
 
 const h = harness('p0-boundary');
 const { admin, expect } = h;
@@ -43,7 +44,7 @@ try {
   const cellA = await mkCell(leaderA.id);
   const cellB = await mkCell(leaderB.id);
  
-  await admin.from('profiles').update({ cell_id: cellA }).eq('id', member.id);
+  await setProfileAsOwner(member.id, { cellId: cellA });
   const memberB = await h.createUser('memberB', { role: 'member', status: 'active', cellId: cellB });
   const today = new Date().toISOString().split('T')[0];
   const mkMeeting = async (cellId, createdBy, visibility) => {
@@ -59,9 +60,13 @@ try {
   const count = async (meetingId, userId) => (await admin.from('meeting_attendances').select('id', { count: 'exact', head: true }).eq('meeting_id', meetingId).eq('user_id', userId)).count;
 
   // ==== A. Attendance INSERT scope =====================================================================================
-  const selfPublic = await member.client.from('meeting_attendances').insert(row(mPublicA, member)).select();
-  expect('A1 an active member can register themselves for a visible meeting', !selfPublic.error, selfPublic.error?.message);
-  const selfHidden = await member.client.from('meeting_attendances').insert(row(mLeadersA, member)).select();
+  // Members register through respond_to_meeting_invitation (the app's path). Migration 046 refuses a direct insert with the
+  // default 'invited' status.
+  const selfPublic = await member.client.rpc('respond_to_meeting_invitation', { p_meeting_id: mPublicA, p_response: 'confirmed' });
+  expect('A1 an active member can register themselves for a visible meeting (respond_to_meeting_invitation)', !selfPublic.error, selfPublic.error?.message);
+  // Visibility is enforced by the meetings RLS that the insert policy's EXISTS check runs under, so a direct confirmed
+  // insert into a hidden meeting is refused for that reason, not because of its status.
+  const selfHidden = await member.client.from('meeting_attendances').insert({ ...row(mLeadersA, member), attendance_status: 'confirmed' }).select();
   expect("A2 a member cannot register for a meeting they cannot see ('leaders' visibility)", !!selfHidden.error && (await count(mLeadersA, member.id)) === 0, selfHidden.error?.message ?? 'inserted');
   const forge = await member.client.from('meeting_attendances').insert(row(mPublicA, member2)).select();
   expect('A3 a member cannot register someone else', !!forge.error && (await count(mPublicA, member2.id)) === 0);
@@ -172,8 +177,8 @@ try {
   const fixtureMember = await h.createUser('fixture', { role: 'member', status: 'active' });
   const { error: authEmailErr } = await admin.auth.admin.updateUserById(fixtureMember.id, { email: fixtureEmail, email_confirm: true });
   if (authEmailErr) throw new Error(`fixture auth email: ${authEmailErr.message}`);
-  const { error: profileEmailErr } = await admin.from('profiles').update({ email: fixtureEmail }).eq('id', fixtureMember.id);
-  if (profileEmailErr) throw new Error(`fixture profile email: ${profileEmailErr.message}`);
+  // Fixture state through the owner connection: the service role may not write protected profile fields (migration 120).
+  await setProfileAsOwner(fixtureMember.id, { email: fixtureEmail }).catch((e) => { throw new Error(`fixture profile email: ${e.message}`); });
   await admin.from('email_preferences').upsert({ user_id: fixtureMember.id, opt_out_all: false, admin_announcements: true }, { onConflict: 'user_id' });
   const okId = await insLog(fixtureMember.id, fixtureEmail);
   const resendOk = await send(coordinator, { action: 'resend', messageId: okId });
